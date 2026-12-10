@@ -37,7 +37,8 @@ st.title("🧾 سیستم هوشمند استخراج اطلاعات فاکتو�
 st.markdown("**راهکار فردا** - پردازش دسته‌ای فاکتورها با هوش مصنوعی")
 
 # دریافت API Key از کاربر (برای امنیت و مدل SaaS)
- api_key = st.secrets.get("GEMINI_API_KEY", "")st.sidebar.markdown("---")
+ api_key = st.secrets.get("GEMINI_API_KEY", "")
+st.sidebar.markdown("---")
 st.sidebar.info("این سیستم از فرمت‌های JPG, JPEG, PNG و WEBP پشتیبانی می‌کند.")
 
 # آپلودر فایل با قابلیت انتخاب چند فایل
