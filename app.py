@@ -148,8 +148,8 @@ class InvoiceData(BaseModel):
     total_amount: Optional[float] = Field(default=0.0, description="مبلغ کل نهایی فاکتور")
     items: List[InvoiceItem] = Field(default_factory=list, description="لیست اقلام فاکتور")
 
-# خواندن کلید به شکل امن
-GAPGPTMASKTOKENdu2y24zt3hqX0X = st.secrets.get("GEMINI_API_KEY", "")
+# خواندن مستقیم کلید از Secrets استریم‌لیت
+api_key = st.secrets.get("GEMINI_API_KEY", "")
 
 # -----------------------------
 # سایدبار
@@ -167,7 +167,7 @@ with st.sidebar:
     """)
     st.markdown("---")
     st.success("🟢 وضعیت موتور هوش مصنوعی: فعال")
-    st.caption("نسخه ۱.۲ ابری | پردازش موازی سریع")
+    st.caption("نسخه ۱.۲ ابری | پردازش سریع موازی")
 
 # -----------------------------
 # لندینگ و عنوان اصلی
@@ -183,12 +183,10 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # -----------------------------
-# توابع پردازش (خارج از رابط کاربری استریم‌لیت)
+# تابع پردازش تصویر
 # -----------------------------
-def process_single_invoice(client, file_bytes, file_name, idx):
-    """پردازش یک تصویر واحد (اجرا در Thread جداگانه)"""
+def process_single_invoice(client_instance, file_bytes, file_name, idx):
     try:
-        # تغییر اندازه عکس در RAM برای سرعت بخشیدن به آپلود و پردازش هوش مصنوعی
         img = Image.open(BytesIO(file_bytes))
         img.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
         
@@ -197,9 +195,8 @@ def process_single_invoice(client, file_bytes, file_name, idx):
             "اگر مقداری در فاکتور وجود نداشت، برای متن‌ها خالی و برای اعداد 0 بگذار."
         )
         
-        # استفاده از مدل سریع‌تر lite
-        response = client.models.generate_content(
-            model='gemini-2.5-flash-lite',
+        response = client_instance.models.generate_content(
+            model='gemini-3.6-flash',
             contents=[img, prompt],
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
@@ -212,7 +209,6 @@ def process_single_invoice(client, file_bytes, file_name, idx):
         return idx, file_name, invoice_obj, None
     except Exception as e:
         return idx, file_name, None, str(e)
-
 
 # -----------------------------
 # آپلود فایل و اجرای موازی
@@ -227,13 +223,12 @@ if uploaded_files:
     st.markdown(f"<div style='margin-bottom: 1rem; color: #94a3b8;'>📁 اسناد آماده پردازش: <b style='color:#f8fafc;'>{len(uploaded_files)}</b> فایل</div>", unsafe_allow_html=True)
     
     if st.button("🚀 شروع پردازش سریع (موازی)"):
-        if not GAPGPTMASKTOKENdu2y24zt3hqX1X:
-            st.error("کلید ارتباطی GEMINI_API_KEY در تنظیمات Secrets یافت نشد.")
+        if not api_key:
+            st.error("کلید ارتباطی GEMINI_API_KEY در تنظیمات Secrets یافت نشد. لطفاً در پنل Streamlit Cloud بخش Secrets آن را ثبت کنید.")
             st.stop()
             
-        client = genai.Client(api_key=GAPGPTMASKTOKENdu2y24zt3hqX2X)
+        client = genai.Client(api_key=api_key)
         
-        # بارگیری فایل‌ها در حافظه قبل از پردازش موازی برای جلوگیری از تداخل استریم‌لیت
         file_data_list = [(f.read(), f.name) for f in uploaded_files]
         
         invoices_summary_list = []
@@ -241,18 +236,15 @@ if uploaded_files:
         
         progress_bar = st.progress(0)
         status_box = st.empty()
-        status_box.info(f"⏳ در حال پردازش موازی {len(file_data_list)} سند (لطفاً منتظر بمانید)...")
+        status_box.info(f"⏳ در حال پردازش موازی {len(file_data_list)} سند...")
         
-        # پردازش موازی با استفاده از ThreadPoolExecutor
         processed_count = 0
-        with concurrent.futures.ThreadPoolExecutor(max_workers=5) as executor:
-            # ارسال تسک‌ها
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
             future_to_idx = {
                 executor.submit(process_single_invoice, client, f_bytes, f_name, idx): idx 
                 for idx, (f_bytes, f_name) in enumerate(file_data_list)
             }
             
-            # جمع‌آوری نتایج به محض تکمیل شدن
             for future in concurrent.futures.as_completed(future_to_idx):
                 processed_count += 1
                 progress_bar.progress(processed_count / len(file_data_list))
@@ -263,7 +255,6 @@ if uploaded_files:
                     st.error(f"خطا در پردازش فایل {file_name}: {error}")
                     continue
                 
-                # افزودن نتیجه استخراج شده به لیست
                 invoices_summary_list.append({
                     "شماره فایل": idx + 1,
                     "نام فایل": file_name,
@@ -292,7 +283,6 @@ if uploaded_files:
         status_box.success("✅ پردازش تمام اسناد با موفقیت کامل شد!")
         
         if invoices_summary_list:
-            # مرتب‌سازی دیتافریم بر اساس شماره فایل (چون پردازش موازی ترتیب را به هم می‌ریزد)
             df_summary = pd.DataFrame(invoices_summary_list).sort_values(by="شماره فایل")
             df_items = pd.DataFrame(all_items_list).sort_values(by="شماره فایل")
             
