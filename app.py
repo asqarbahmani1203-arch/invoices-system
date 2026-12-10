@@ -29,12 +29,10 @@ st.markdown("""
         direction: rtl;
     }
     
-    /* پس‌زمینه کلی و هماهنگی تاریک */
     .stApp {
         background: radial-gradient(circle at top right, #111827, #0b0f19 80%);
     }
 
-    /* هدر اصلی هیرو */
     .hero-container {
         background: rgba(255, 255, 255, 0.03);
         border: 1px solid rgba(255, 255, 255, 0.08);
@@ -59,7 +57,7 @@ st.markdown("""
     }
 
     .hero-title {
-        font-size: 2.3rem !important;
+        font-size: 2.2rem !important;
         font-weight: 800 !important;
         background: linear-gradient(90deg, #ffffff 0%, #cbd5e1 50%, #94a3b8 100%);
         -webkit-background-clip: text;
@@ -73,7 +71,6 @@ st.markdown("""
         line-height: 1.7;
     }
 
-    /* کارت‌های شاخص‌های مالی (KPIs) */
     .metric-card {
         background: rgba(255, 255, 255, 0.04);
         border: 1px solid rgba(255, 255, 255, 0.07);
@@ -99,7 +96,6 @@ st.markdown("""
         color: #f8fafc;
     }
 
-    /* استایل دکمه اصلی */
     div.stButton > button:first-child {
         width: 100%;
         background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%) !important;
@@ -117,21 +113,16 @@ st.markdown("""
         box-shadow: 0 6px 25px rgba(124, 58, 237, 0.5);
     }
 
-    /* سایدبار شیک */
     section[data-testid="stSidebar"] {
         background: #090d16 !important;
         border-left: 1px solid rgba(255, 255, 255, 0.05);
     }
     
-    /* آپلود باکس */
     section[data-testid="stFileUploaderDropzone"] {
         background: rgba(255, 255, 255, 0.02) !important;
         border: 2px dashed rgba(255, 255, 255, 0.15) !important;
         border-radius: 16px !important;
         padding: 1.5rem !important;
-    }
-    section[data-testid="stFileUploaderDropzone"]:hover {
-        border-color: #6366f1 !important;
     }
 </style>
 """, unsafe_allow_html=True)
@@ -156,8 +147,8 @@ class InvoiceData(BaseModel):
     total_amount: Optional[float] = Field(default=0.0, description="مبلغ کل نهایی فاکتور")
     items: List[InvoiceItem] = Field(default_factory=list, description="لیست اقلام فاکتور")
 
-# خواندن امن کلید API از تنظیمات استریم‌لیت
-GAPGPTMASKTOKENr9mt8skzemnX0X = st.secrets.get("GEMINI_API_KEY", "")
+# خواندن امن کلید API از secrets
+gemini_key = st.secrets.get("GEMINI_API_KEY", "")
 
 # -----------------------------
 # سایدبار
@@ -166,20 +157,19 @@ with st.sidebar:
     st.markdown("### 🏢 راهکار فردا")
     st.caption("سیستم‌های هوش مصنوعی سازمانی")
     st.markdown("---")
-    
     st.markdown("""
-    **ویژگی‌های سامانه:**
-    - ⚡ پردازش چندفایلی موازی
+    **قابلیت‌های سامانه:**
+    - ⚡ پردازش گروهی و موازی اسناد
     - 🔍 استخراج ارقام با دقت بالا
-    - 📊 تفکیک هوشمند مالیات و تخفیف
-    - 📥 تولید خودکار شیت‌های اکسل
+    - 📊 تفکیک خودکار مالیات و تخفیف
+    - 📥 تولید فایل اکسل استاندارد دو شیتی
     """)
     st.markdown("---")
-    st.success("🟢 موتور هوش مصنوعی: **gemini-3.6-flash**")
-    st.caption("نسخه ۱.۱ ابری | طراحی شده برای مقیاس‌پذیری")
+    st.success("🟢 وضعیت موتور هوش مصنوعی: فعال")
+    st.caption("نسخه ۱.۱ ابری | اختصاصی راهکار فردا")
 
 # -----------------------------
-# هیرو سکشن لندینگ
+# لندینگ و عنوان اصلی
 # -----------------------------
 st.markdown("""
 <div class="hero-container">
@@ -192,7 +182,7 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # -----------------------------
-# بخش آپلود فایل
+# آپلود فایل و پردازش
 # -----------------------------
 uploaded_files = st.file_uploader(
     "تصاویر فاکتورها را بکشید و اینجا رها کنید (امکان انتخاب همزمان چند فایل)",
@@ -204,11 +194,11 @@ if uploaded_files:
     st.markdown(f"<div style='margin-bottom: 1rem; color: #94a3b8;'>📁 اسناد آماده پردازش: <b style='color:#f8fafc;'>{len(uploaded_files)}</b> فایل</div>", unsafe_allow_html=True)
     
     if st.button("🚀 شروع پردازش و استخراج خودکار"):
-        if not GAPGPTMASKTOKENr9mt8skzemnX1X:
-            st.error("کلید ارتباطی با موتور هوش مصنوعی در سرور یافت نشد.")
+        if not gemini_key:
+            st.error("کلید ارتباطی GEMINI_API_KEY در تنظیمات Secrets یافت نشد.")
             st.stop()
             
-        client = genai.Client(GAPGPTMASKTOKENr9mt8skzemnX2X=GAPGPTMASKTOKENr9mt8skzemnX3X)
+        client = genai.Client(api_key=gemini_key)
         
         invoices_summary_list = []
         all_items_list = []
@@ -218,7 +208,7 @@ if uploaded_files:
         
         for idx, file in enumerate(uploaded_files):
             file_name = file.name
-            status_box.info(f"⏳ در حال آنالیز سند ({idx + 1}/{len(uploaded_files)}): {file_name}")
+            status_box.info(f"⏳ در حال پردازش فایل ({idx + 1}/{len(uploaded_files)}): {file_name}")
             
             try:
                 img = Image.open(file)
@@ -275,28 +265,27 @@ if uploaded_files:
             df_summary = pd.DataFrame(invoices_summary_list)
             df_items = pd.DataFrame(all_items_list)
             
-            # کارت‌های شاخص آماری (KPIs)
             total_sum = int(df_summary["مبلغ کل"].sum())
             total_items_count = len(df_items)
             total_files_count = len(df_summary)
             
             st.markdown("<br>", unsafe_allow_html=True)
-            col1, col2, col3 = st.columns(3)
-            with col1:
+            c1, c2, c3 = st.columns(3)
+            with c1:
                 st.markdown(f"""
                 <div class="metric-card">
                     <div class="metric-label">📄 مجموع فاکتورها</div>
                     <div class="metric-val">{total_files_count} عدد</div>
                 </div>
                 """, unsafe_allow_html=True)
-            with col2:
+            with c2:
                 st.markdown(f"""
                 <div class="metric-card">
                     <div class="metric-label">📦 مجموع کل اقلام استخراج‌شده</div>
                     <div class="metric-val">{total_items_count} ردیف</div>
                 </div>
                 """, unsafe_allow_html=True)
-            with col3:
+            with c3:
                 st.markdown(f"""
                 <div class="metric-card">
                     <div class="metric-label">💰 جمع مبالغ فاکتورها</div>
@@ -306,7 +295,6 @@ if uploaded_files:
                 
             st.markdown("<br>", unsafe_allow_html=True)
             
-            # دانلود اکسل
             output = BytesIO()
             with pd.ExcelWriter(output, engine='openpyxl') as writer:
                 df_summary.to_excel(writer, sheet_name='خلاصه فاکتورها', index=False)
@@ -320,7 +308,6 @@ if uploaded_files:
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             )
             
-            # نمایش جداول داده
             st.markdown("### 📋 خلاصه اسناد")
             st.dataframe(df_summary, use_container_width=True)
             
