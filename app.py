@@ -196,7 +196,7 @@ def process_single_invoice(client_instance, file_bytes, file_name, idx):
         )
         
         response = client_instance.models.generate_content(
-            model='gemini-3.5-flash-lite',
+            model='gemini-3.8-flash',
             contents=[img, prompt],
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
