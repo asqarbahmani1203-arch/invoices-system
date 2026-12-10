@@ -1,138 +1,160 @@
 import streamlit as st
 import pandas as pd
-import io
+from io import BytesIO
 from PIL import Image
-from google import genai
 from pydantic import BaseModel, Field
+from typing import List, Optional
+from google import genai
+from google.genai import types
 
-# ==========================================
-# 1. Pydantic Schemas (ساختار داده خروجی)
-# ==========================================
+# Page Configuration
+st.set_page_config(
+    page_title="سامانه استخراج فاکتور راهکار فردا",
+    page_icon="🧾",
+    layout="wide"
+)
+
+# Pydantic Schemas for Structured Output
 class InvoiceItem(BaseModel):
-    description: str = Field(description="شرح کالا")
-    quantity: float = Field(description="تعداد")
-    unit_price: float = Field(description="فی (ریال یا تومان)")
-    discount: str = Field(description="تخفیف")
-    final_price: float = Field(description="مبلغ کل (ریال یا تومان)")
-
-class InvoiceHeader(BaseModel):
-    seller_name: str = Field(description="نام فروشنده/ارائه دهنده")
-    buyer_name: str = Field(description="نام خریدار")
-    invoice_number: str = Field(description="شماره فاکتور")
-    date: str = Field(description="تاریخ")
-    phone: str = Field(description="شماره تماس")
-    tax: str = Field(description="مالیات")
-    total_amount: float = Field(description="مبلغ نهایی/کل مبلغ")
+    description: str = Field(default="", description="شرح کالا یا خدمات")
+    quantity: float = Field(default=0.0, description="تعداد یا مقدار")
+    unit_price: float = Field(default=0.0, description="قیمت واحد")
+    discount: float = Field(default=0.0, description="تخفیف")
+    final_price: float = Field(default=0.0, description="مبلغ کل پس از کسر تخفیف")
 
 class InvoiceData(BaseModel):
-    header: InvoiceHeader
-    items: list[InvoiceItem]
+    seller_name: Optional[str] = Field(default="", description="نام فروشنده")
+    buyer_name: Optional[str] = Field(default="", description="نام خریدار")
+    invoice_number: Optional[str] = Field(default="", description="شماره فاکتور")
+    invoice_date: Optional[str] = Field(default="", description="تاریخ فاکتور")
+    phone: Optional[str] = Field(default="", description="شماره تماس یا تلفن")
+    tax: Optional[float] = Field(default=0.0, description="مالیات و عوارض ارزش افزوده")
+    total_amount: Optional[float] = Field(default=0.0, description="مبلغ کل نهایی فاکتور")
+    items: List[InvoiceItem] = Field(default_factory=list, description="لیست اقلام فاکتور")
 
-# ==========================================
-# 2. Streamlit UI Setup (تنظیمات ظاهر داشبورد)
-# ==========================================
-st.set_page_config(page_title="Rahkar Farda - Invoice OCR", layout="wide")
+# Sidebar Configuration
+st.sidebar.title("تنظیمات")
 
-st.title("🧾 سیستم هوشمند استخراج اطلاعات فاکتور")
-st.markdown("**راهکار فردا** - پردازش دسته‌ای فاکتورها با هوش مصنوعی")
+# Check secrets first, fallback to sidebar input
+default_api_key = ""
+try:
+    default_api_key = st.secrets.get("GEMINI_API_KEY", "")
+except Exception:
+    default_api_key = ""
 
-# دریافت API Key از کاربر (برای امنیت و مدل SaaS)
- api_key = st.secrets.get("GEMINI_API_KEY", "")
+api_key = st.sidebar.text_input(
+    "Google Gemini API Key",
+    value=default_api_key,
+    type="password",
+    help="کلید اختصاصی خود را وارد کنید یا در Secrets تنظیم نمایید."
+)
+
 st.sidebar.markdown("---")
-st.sidebar.info("این سیستم از فرمت‌های JPG, JPEG, PNG و WEBP پشتیبانی می‌کند.")
+st.sidebar.info("توسعه‌داده شده توسط **راهکار فردا**")
 
-# آپلودر فایل با قابلیت انتخاب چند فایل
+# Main Page UI
+st.title("🧾 سامانه هوشمند استخراج اقلام فاکتور")
+st.markdown("تصاویر فاکتورهای خود را بارگذاری کنید تا اقلام و اطلاعات مالی آن‌ها به‌صورت خودکار استخراج و در قالب اکسل تحویل داده شوند.")
+
 uploaded_files = st.file_uploader(
-    "فاکتورهای خود را آپلود کنید (می‌توانید چندین عکس را همزمان انتخاب کنید)",
+    "بارگذاری تصاویر فاکتور (امکان انتخاب همزمان چند فایل)",
     type=["png", "jpg", "jpeg", "webp"],
     accept_multiple_files=True
 )
 
-# ==========================================
-# 3. Processing Logic (منطق پردازش)
-# ==========================================
-if st.button("🚀 پردازش فاکتورها", use_container_width=True):
-    if not api_key:
-        st.error("لطفاً ابتدا API Key خود را در منوی سمت چپ وارد کنید.")
-    elif not uploaded_files:
-        st.warning("لطفاً حداقل یک تصویر فاکتور آپلود کنید.")
-    else:
+if uploaded_files:
+    st.write(f"📁 تعداد فایل‌های انتخاب‌شده: **{len(uploaded_files)}**")
+    
+    if st.button("🚀 پردازش و استخراج داده‌ها", type="primary"):
+        if not api_key:
+            st.error("لطفاً کلید API جمینای را وارد کنید.")
+            st.stop()
+            
         client = genai.Client(api_key=api_key)
         
-        all_headers = []
-        all_items = []
+        invoices_summary_list = []
+        all_items_list = []
         
-        # نوار پیشرفت
         progress_bar = st.progress(0)
         status_text = st.empty()
         
-        for i, file in enumerate(uploaded_files):
-            status_text.text(f"⏳ در حال پردازش: {file.name} ...")
-            
-            # خواندن تصویر با PIL
-            image = Image.open(file)
+        for idx, file in enumerate(uploaded_files):
+            file_name = file.name
+            status_text.text(f"در حال پردازش فایل ({idx + 1}/{len(uploaded_files)}): {file_name}...")
             
             try:
-                # ارسال درخواست به جمنای
-                response = client.models.generate_content(
-                    model='gemini-2.5-flash', # یا gemini-3.6-flash بسته به دسترسی شما
-                    contents=[
-                        image,
-                        "Extract the invoice details exactly as defined in the schema. The text is in Persian. If a field is empty or not found, return 'ندارد' or 0."
-                    ],
-                    config={
-                        "response_mime_type": "application/json",
-                        "response_schema": InvoiceData,
-                    },
+                img = Image.open(file)
+                
+                prompt = (
+                    "اطلاعات این فاکتور را به دقت استخراج کن. تمام اقلام، مقادیر، تخفیف، مالیات و مشخصات خریدار و فروشنده را پر کن."
+                    "اگر مقداری در فاکتور وجود نداشت، برای متن‌ها خالی و برای اعداد 0 بگذار."
                 )
                 
-                # استخراج داده‌های ساختاریافته
-                data = response.parsed
+                response = client.models.generate_content(
+                    model='gemini-2.5-flash',
+                    contents=[img, prompt],
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        response_schema=InvoiceData,
+                        temperature=0.1
+                    ),
+                )
                 
-                # ذخیره هدر فاکتور
-                header_dict = data.header.model_dump()
-                header_dict["نام فایل"] = file.name # اضافه کردن نام فایل برای رهگیری
-                all_headers.append(header_dict)
+                invoice_obj = InvoiceData.model_validate_json(response.text)
                 
-                # ذخیره اقلام فاکتور
-                for item in data.items:
-                    item_dict = item.model_dump()
-                    item_dict["شماره فاکتور مرجع"] = data.header.invoice_number
-                    item_dict["نام فایل"] = file.name
-                    all_items.append(item_dict)
+                invoices_summary_list.append({
+                    "شماره فایل": idx + 1,
+                    "نام فایل": file_name,
+                    "فروشنده": invoice_obj.seller_name,
+                    "خریدار": invoice_obj.buyer_name,
+                    "شماره فاکتور": invoice_obj.invoice_number,
+                    "تاریخ فاکتور": invoice_obj.invoice_date,
+                    "تلفن": invoice_obj.phone,
+                    "مالیات": invoice_obj.tax,
+                    "مبلغ کل": invoice_obj.total_amount,
+                    "تعداد اقلام": len(invoice_obj.items)
+                })
+                
+                for item in invoice_obj.items:
+                    all_items_list.append({
+                        "شماره فایل": idx + 1,
+                        "نام فایل": file_name,
+                        "شماره فاکتور": invoice_obj.invoice_number,
+                        "شرح کالا/خدمات": item.description,
+                        "تعداد/مقدار": item.quantity,
+                        "قیمت واحد": item.unit_price,
+                        "تخفیف": item.discount,
+                        "مبلغ نهایی": item.final_price
+                    })
                     
             except Exception as e:
-                st.error(f"❌ خطا در پردازش فایل {file.name}: {e}")
+                st.error(f"خطا در پردازش فایل {file_name}: {str(e)}")
             
-            # آپدیت نوار پیشرفت
-            progress_bar.progress((i + 1) / len(uploaded_files))
+            progress_bar.progress((idx + 1) / len(uploaded_files))
             
-        status_text.success("✅ پردازش تمامی فاکتورها با موفقیت به پایان رسید!")
+        status_text.text("✅ پردازش تمام فایل‌ها با موفقیت به پایان رسید!")
         
-        # ==========================================
-        # 4. Display & Export (نمایش و خروجی اکسل)
-        # ==========================================
-        if all_headers:
-            df_headers = pd.DataFrame(all_headers)
-            df_items = pd.DataFrame(all_items)
+        if invoices_summary_list:
+            df_summary = pd.DataFrame(invoices_summary_list)
+            df_items = pd.DataFrame(all_items_list)
             
-            st.subheader("📊 اطلاعات کلی فاکتورها")
-            st.dataframe(df_headers, use_container_width=True)
+            st.subheader("📋 خلاصه فاکتورها")
+            st.dataframe(df_summary, use_container_width=True)
             
-            st.subheader("🛒 اقلام استخراج شده")
+            st.subheader("📦 جزئیات تمام اقلام استخراج‌شده")
             st.dataframe(df_items, use_container_width=True)
             
-            # ساخت فایل اکسل در حافظه (بدون نیاز به ذخیره روی هارد)
-            output = io.BytesIO()
+            # Export to multi-sheet Excel
+            output = BytesIO()
             with pd.ExcelWriter(output, engine='openpyxl') as writer:
-                df_headers.to_excel(writer, sheet_name='اطلاعات کلی', index=False)
-                df_items.to_excel(writer, sheet_name='اقلام فاکتورها', index=False)
-            excel_data = output.getvalue()
+                df_summary.to_excel(writer, sheet_name='خلاصه فاکتورها', index=False)
+                df_items.to_excel(writer, sheet_name='ریز اقلام', index=False)
+                
+            output.seek(0)
             
             st.download_button(
-                label="📥 دانلود فایل اکسل تجمیعی",
-                data=excel_data,
-                file_name="RahkarFarda_Invoices.xlsx",
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                use_container_width=True
+                label="📥 دانلود خروجی اکسل کامل (دو شیت)",
+                data=output,
+                file_name="invoices_extracted.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             )
