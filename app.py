@@ -32,25 +32,14 @@ class InvoiceData(BaseModel):
     total_amount: Optional[float] = Field(default=0.0, description="مبلغ کل نهایی فاکتور")
     items: List[InvoiceItem] = Field(default_factory=list, description="لیست اقلام فاکتور")
 
+# خواندن مستقیم کلید از Secrets استریم‌لیت (کاملاً مخفی از دید کاربران)
+api_key = st.secrets.get("GEMINI_API_KEY", "")
+
 # Sidebar Configuration
-st.sidebar.title("تنظیمات")
-
-# Check secrets first, fallback to sidebar input
-default_api_key = ""
-try:
-    default_api_key = st.secrets.get("GEMINI_API_KEY", "")
-except Exception:
-    default_api_key = ""
-
-api_key = st.sidebar.text_input(
-    "Google Gemini API Key",
-    value=default_api_key,
-    type="password",
-    help="کلید اختصاصی خود را وارد کنید یا در Secrets تنظیم نمایید."
-)
-
+st.sidebar.title("راهکار فردا")
+st.sidebar.info("سامانه هوشمند استخراج و تحلیل اسناد مالی و فاکتورها")
 st.sidebar.markdown("---")
-st.sidebar.info("توسعه‌داده شده توسط **راهکار فردا**")
+st.sidebar.caption("نسخه ابری ۱.۰ | پایش خودکار با هوش مصنوعی")
 
 # Main Page UI
 st.title("🧾 سامانه هوشمند استخراج اقلام فاکتور")
@@ -67,7 +56,7 @@ if uploaded_files:
     
     if st.button("🚀 پردازش و استخراج داده‌ها", type="primary"):
         if not api_key:
-            st.error("لطفاً کلید API جمینای را وارد کنید.")
+            st.error("کلید API در تنظیمات سرور (Streamlit Secrets) یافت نشد. لطفاً در پنل ادمین تنظیم کنید.")
             st.stop()
             
         client = genai.Client(api_key=api_key)
