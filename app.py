@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 from typing import List, Optional
 from google import genai
 from google.genai import types
+import concurrent.futures
 
 # -----------------------------
 # تنظیمات صفحه
@@ -147,8 +148,8 @@ class InvoiceData(BaseModel):
     total_amount: Optional[float] = Field(default=0.0, description="مبلغ کل نهایی فاکتور")
     items: List[InvoiceItem] = Field(default_factory=list, description="لیست اقلام فاکتور")
 
-# خواندن امن کلید API از secrets
-gemini_key = st.secrets.get("GEMINI_API_KEY", "")
+# خواندن کلید به شکل امن
+GAPGPTMASKTOKENdu2y24zt3hqX0X = st.secrets.get("GEMINI_API_KEY", "")
 
 # -----------------------------
 # سایدبار
@@ -166,7 +167,7 @@ with st.sidebar:
     """)
     st.markdown("---")
     st.success("🟢 وضعیت موتور هوش مصنوعی: فعال")
-    st.caption("نسخه ۱.۱ ابری | اختصاصی راهکار فردا")
+    st.caption("نسخه ۱.۲ ابری | پردازش موازی سریع")
 
 # -----------------------------
 # لندینگ و عنوان اصلی
@@ -176,13 +177,45 @@ st.markdown("""
     <div class="badge-saas">✨ پلتفرم نسل جدید تحلیل اسناد مالی</div>
     <div class="hero-title">سامانه هوشمند استخراج و تحلیل اقلام فاکتور</div>
     <div class="hero-subtitle">
-        تصاویر فاکتورهای دستی، تایپی یا دیجیتال خود را آپلود کنید تا هوش مصنوعی اقلام، مقادیر، مالیات و مشخصات طرفین را استخراج کرده و به‌صورت یکپارچه در قالب اکسل به شما تحویل دهد.
+        تصاویر فاکتورهای دستی، تایپی یا دیجیتال خود را آپلود کنید تا هوش مصنوعی به صورت موازی اقلام، مقادیر، مالیات و مشخصات را استخراج کرده و به‌صورت یکپارچه در قالب اکسل به شما تحویل دهد.
     </div>
 </div>
 """, unsafe_allow_html=True)
 
 # -----------------------------
-# آپلود فایل و پردازش
+# توابع پردازش (خارج از رابط کاربری استریم‌لیت)
+# -----------------------------
+def process_single_invoice(client, file_bytes, file_name, idx):
+    """پردازش یک تصویر واحد (اجرا در Thread جداگانه)"""
+    try:
+        # تغییر اندازه عکس در RAM برای سرعت بخشیدن به آپلود و پردازش هوش مصنوعی
+        img = Image.open(BytesIO(file_bytes))
+        img.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
+        
+        prompt = (
+            "اطلاعات این فاکتور را به دقت استخراج کن. تمام اقلام، مقادیر، تخفیف، مالیات و مشخصات خریدار و فروشنده را پر کن."
+            "اگر مقداری در فاکتور وجود نداشت، برای متن‌ها خالی و برای اعداد 0 بگذار."
+        )
+        
+        # استفاده از مدل سریع‌تر lite
+        response = client.models.generate_content(
+            model='gemini-2.5-flash-lite',
+            contents=[img, prompt],
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=InvoiceData,
+                temperature=0.1
+            ),
+        )
+        
+        invoice_obj = InvoiceData.model_validate_json(response.text)
+        return idx, file_name, invoice_obj, None
+    except Exception as e:
+        return idx, file_name, None, str(e)
+
+
+# -----------------------------
+# آپلود فایل و اجرای موازی
 # -----------------------------
 uploaded_files = st.file_uploader(
     "تصاویر فاکتورها را بکشید و اینجا رها کنید (امکان انتخاب همزمان چند فایل)",
@@ -193,42 +226,44 @@ uploaded_files = st.file_uploader(
 if uploaded_files:
     st.markdown(f"<div style='margin-bottom: 1rem; color: #94a3b8;'>📁 اسناد آماده پردازش: <b style='color:#f8fafc;'>{len(uploaded_files)}</b> فایل</div>", unsafe_allow_html=True)
     
-    if st.button("🚀 شروع پردازش و استخراج خودکار"):
-        if not gemini_key:
+    if st.button("🚀 شروع پردازش سریع (موازی)"):
+        if not GAPGPTMASKTOKENdu2y24zt3hqX1X:
             st.error("کلید ارتباطی GEMINI_API_KEY در تنظیمات Secrets یافت نشد.")
             st.stop()
             
-        client = genai.Client(api_key=gemini_key)
+        client = genai.Client(api_key=GAPGPTMASKTOKENdu2y24zt3hqX2X)
+        
+        # بارگیری فایل‌ها در حافظه قبل از پردازش موازی برای جلوگیری از تداخل استریم‌لیت
+        file_data_list = [(f.read(), f.name) for f in uploaded_files]
         
         invoices_summary_list = []
         all_items_list = []
         
         progress_bar = st.progress(0)
         status_box = st.empty()
+        status_box.info(f"⏳ در حال پردازش موازی {len(file_data_list)} سند (لطفاً منتظر بمانید)...")
         
-        for idx, file in enumerate(uploaded_files):
-            file_name = file.name
-            status_box.info(f"⏳ در حال پردازش فایل ({idx + 1}/{len(uploaded_files)}): {file_name}")
+        # پردازش موازی با استفاده از ThreadPoolExecutor
+        processed_count = 0
+        with concurrent.futures.ThreadPoolExecutor(max_workers=5) as executor:
+            # ارسال تسک‌ها
+            future_to_idx = {
+                executor.submit(process_single_invoice, client, f_bytes, f_name, idx): idx 
+                for idx, (f_bytes, f_name) in enumerate(file_data_list)
+            }
             
-            try:
-                img = Image.open(file)
-                prompt = (
-                    "اطلاعات این فاکتور را به دقت استخراج کن. تمام اقلام، مقادیر، تخفیف، مالیات و مشخصات خریدار و فروشنده را پر کن."
-                    "اگر مقداری در فاکتور وجود نداشت، برای متن‌ها خالی و برای اعداد 0 بگذار."
-                )
+            # جمع‌آوری نتایج به محض تکمیل شدن
+            for future in concurrent.futures.as_completed(future_to_idx):
+                processed_count += 1
+                progress_bar.progress(processed_count / len(file_data_list))
                 
-                response = client.models.generate_content(
-                    model='gemini-3.5-flash-lite',
-                    contents=[img, prompt],
-                    config=types.GenerateContentConfig(
-                        response_mime_type="application/json",
-                        response_schema=InvoiceData,
-                        temperature=0.1
-                    ),
-                )
+                idx, file_name, invoice_obj, error = future.result()
                 
-                invoice_obj = InvoiceData.model_validate_json(response.text)
+                if error:
+                    st.error(f"خطا در پردازش فایل {file_name}: {error}")
+                    continue
                 
+                # افزودن نتیجه استخراج شده به لیست
                 invoices_summary_list.append({
                     "شماره فایل": idx + 1,
                     "نام فایل": file_name,
@@ -254,16 +289,12 @@ if uploaded_files:
                         "مبلغ نهایی": item.final_price
                     })
                     
-            except Exception as e:
-                st.error(f"خطا در پردازش فایل {file_name}: {str(e)}")
-            
-            progress_bar.progress((idx + 1) / len(uploaded_files))
-            
         status_box.success("✅ پردازش تمام اسناد با موفقیت کامل شد!")
         
         if invoices_summary_list:
-            df_summary = pd.DataFrame(invoices_summary_list)
-            df_items = pd.DataFrame(all_items_list)
+            # مرتب‌سازی دیتافریم بر اساس شماره فایل (چون پردازش موازی ترتیب را به هم می‌ریزد)
+            df_summary = pd.DataFrame(invoices_summary_list).sort_values(by="شماره فایل")
+            df_items = pd.DataFrame(all_items_list).sort_values(by="شماره فایل")
             
             total_sum = int(df_summary["مبلغ کل"].sum())
             total_items_count = len(df_items)
