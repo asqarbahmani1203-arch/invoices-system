@@ -1,5 +1,6 @@
 import streamlit as st
 import pandas as pd
+from docxtpl import DocxTemplate
 from io import BytesIO
 from PIL import Image
 from pydantic import BaseModel, Field
@@ -328,7 +329,50 @@ if uploaded_files:
                 file_name="rahkar_invoices_extracted.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             )
-            
+                        # ==========================================
+            # ۵. ساخت و صدور خودکار فاکتور رسمی Word
+            # ==========================================
+            st.markdown("---")
+            st.subheader("📄 صدور فاکتور رسمی Word")
+
+            # آماده‌سازی اقلام بر اساس داده‌های استخراج‌شده جمنای
+            items_for_docx = []
+            for item in data.items:
+                items_for_docx.append({
+                    "desc": item.description or "-",
+                    "qty": item.quantity or 1,
+                    "price": f"{item.unit_price:,.0f}" if isinstance(item.unit_price, (int, float)) else (item.unit_price or "-"),
+                    "total": f"{item.final_price:,.0f}" if isinstance(item.final_price, (int, float)) else (item.final_price or "-")
+                })
+
+            context = {
+                "seller_name": data.header.seller_name or "نامشخص",
+                "buyer_name": data.header.buyer_name or "نامشخص",
+                "invoice_id": data.header.invoice_number or "---",
+                "date": data.header.date or "---",
+                "items": items_for_docx,
+                "grand_total": f"{data.header.total_amount:,.0f}" if isinstance(data.header.total_amount, (int, float)) else (data.header.total_amount or "۰"),
+                "notes": "این سند به صورت هوشمند از روی تصویر فاکتور بازتولید شده است."
+            }
+
+            try:
+                doc = DocxTemplate("template.docx")
+                doc.render(context)
+                
+                word_output = io.BytesIO()
+                doc.save(word_output)
+                word_data = word_output.getvalue()
+
+                st.download_button(
+                    label="📥 دانلود فاکتور رسمی Word (.docx)",
+                    data=word_data,
+                    file_name=f"Invoice_{data.header.invoice_number or 'output'}.docx",
+                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    use_container_width=True
+                )
+            except FileNotFoundError:
+                st.warning("فایل template.docx در کنار برنامه پیدا نشد؛ لطفا قالب را در مسیر اصلی پروژه قرار دهید.")
+
             st.markdown("### 📋 خلاصه اسناد")
             st.dataframe(df_summary, use_container_width=True)
             
