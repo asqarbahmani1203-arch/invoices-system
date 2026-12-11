@@ -329,49 +329,74 @@ if uploaded_files:
                 file_name="rahkar_invoices_extracted.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             )
-                        # ==========================================
+            # ==========================================
             # ۵. ساخت و صدور خودکار فاکتور رسمی Word
             # ==========================================
             st.markdown("---")
             st.subheader("📄 صدور فاکتور رسمی Word")
 
-            # آماده‌سازی اقلام بر اساس داده‌های استخراج‌شده جمنای
-            items_for_docx = []
-            for item in data.items:
-                items_for_docx.append({
-                    "desc": item.description or "-",
-                    "qty": item.quantity or 1,
-                    "price": f"{item.unit_price:,.0f}" if isinstance(item.unit_price, (int, float)) else (item.unit_price or "-"),
-                    "total": f"{item.final_price:,.0f}" if isinstance(item.final_price, (int, float)) else (item.final_price or "-")
-                })
+            if not df_summary.empty:
+                # لیست فاکتورهای موجود بر اساس شماره فاکتور یا نام فایل
+                invoice_options = df_summary.apply(
+                    lambda r: f"فاکتور: {r.get('شماره فاکتور', '---')} | فروشنده: {r.get('نام فروشنده', '---')} | فایل: {r.get('نام فایل', '')}", axis=1
+                ).tolist()
 
-            context = {
-                "seller_name": data.header.seller_name or "نامشخص",
-                "buyer_name": data.header.buyer_name or "نامشخص",
-                "invoice_id": data.header.invoice_number or "---",
-                "date": data.header.date or "---",
-                "items": items_for_docx,
-                "grand_total": f"{data.header.total_amount:,.0f}" if isinstance(data.header.total_amount, (int, float)) else (data.header.total_amount or "۰"),
-                "notes": "این سند به صورت هوشمند از روی تصویر فاکتور بازتولید شده است."
-            }
+                selected_inv = st.selectbox("فاکتور مورد نظر برای صدور فایل Word را انتخاب کنید:", invoice_options)
+                selected_idx = invoice_options.index(selected_inv)
+                selected_header = df_summary.iloc[selected_idx]
 
-            try:
-                doc = DocxTemplate("template.docx")
-                doc.render(context)
-                
-                word_output = io.BytesIO()
-                doc.save(word_output)
-                word_data = word_output.getvalue()
+                # فیلتر کردن اقلام مربوط به همین فاکتور
+                # (بر اساس شماره فاکتور یا نام فایل مشترک)
+                if 'نام فایل' in df_items.columns and 'نام فایل' in selected_header:
+                    matched_items = df_items[df_items['نام فایل'] == selected_header['نام فایل']]
+                else:
+                    matched_items = df_items
 
-                st.download_button(
-                    label="📥 دانلود فاکتور رسمی Word (.docx)",
-                    data=word_data,
-                    file_name=f"Invoice_{data.header.invoice_number or 'output'}.docx",
-                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                    use_container_width=True
-                )
-            except FileNotFoundError:
-                st.warning("فایل template.docx در کنار برنامه پیدا نشد؛ لطفا قالب را در مسیر اصلی پروژه قرار دهید.")
+                items_for_docx = []
+                for _, item in matched_items.iterrows():
+                    qty = item.get('تعداد', 1)
+                    price = item.get('قیمت واحد', 0)
+                    total = item.get('قیمت کل', 0)
+
+                    items_for_docx.append({
+                        "desc": str(item.get('شرح کالا / خدمات', '-')),
+                        "qty": qty if pd.notna(qty) else 1,
+                        "price": f"{int(price):,}" if pd.notna(price) and isinstance(price, (int, float)) else str(price),
+                        "total": f"{int(total):,}" if pd.notna(total) and isinstance(total, (int, float)) else str(total)
+                    })
+
+                tot_amt = selected_header.get('مبلغ کل', 0)
+                grand_total_str = f"{int(tot_amt):,}" if pd.notna(tot_amt) and isinstance(tot_amt, (int, float)) else str(tot_amt)
+
+                context = {
+                    "seller_name": str(selected_header.get('نام فروشنده', 'نامشخص')),
+                    "buyer_name": str(selected_header.get('نام خریدار', 'نامشخص')),
+                    "invoice_id": str(selected_header.get('شماره فاکتور', '---')),
+                    "date": str(selected_header.get('تاریخ', '---')),
+                    "items": items_for_docx,
+                    "grand_total": grand_total_str,
+                    "notes": "این سند به صورت هوشمند از روی تصویر فاکتور بازتولید شده است."
+                }
+
+                try:
+                    from docxtpl import DocxTemplate
+                    doc = DocxTemplate("template_tahoma.docx")  # یا template.docx
+                    doc.render(context)
+                    
+                    word_output = BytesIO()
+                    doc.save(word_output)
+                    word_data = word_output.getvalue()
+
+                    st.download_button(
+                        label=f"📥 دانلود فاکتور رسمی Word ({selected_header.get('شماره فاکتور', 'سند')})",
+                        data=word_data,
+                        file_name=f"Invoice_{selected_header.get('شماره فاکتور', 'rahkar')}.docx",
+                        mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        use_container_width=True
+                    )
+                except FileNotFoundError:
+                    st.warning("فایل قالب (template_tahoma.docx یا template.docx) در ریشه پروژه پیدا نشد.")
+                    st.warning("فایل template.docx در کنار برنامه پیدا نشد؛ لطفا قالب را در مسیر اصلی پروژه قرار دهید.")
 
             st.markdown("### 📋 خلاصه اسناد")
             st.dataframe(df_summary, use_container_width=True)
