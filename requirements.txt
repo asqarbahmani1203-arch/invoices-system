@@ -1,7 +1,0 @@
-streamlit
-google-generativeai
-pandas
-openpyxl
-pydantic
-Pillow
-docxtpl
